@@ -27,6 +27,7 @@ import json
 import os
 import re
 import smtplib
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -146,10 +147,33 @@ def parse_lead_created_time(created_time):
 # ---------------------------------------------------------------------------
 
 def load_state():
+    state = {"processed": [], "alerted": []}
     if os.path.exists(STATE_FILE):
         with open(STATE_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return {"processed": [], "alerted": []}
+            state = json.load(f)
+    # A queued or GitHub-delayed run checks out the SHA that triggered it,
+    # which can predate the state.json commit of the run that just
+    # finished. Trusting only the local file forgets the leads that run
+    # sent and emails them again (duplicate leads, Dec 2026). The
+    # concurrency group means no other run is active now, so origin/main
+    # holds the complete, latest memory: merge it in before sending.
+    if os.environ.get("GITHUB_ACTIONS"):
+        repo = os.path.dirname(STATE_FILE)
+        try:
+            subprocess.run(["git", "fetch", "--depth=1", "origin", "main"],
+                           cwd=repo, check=True, capture_output=True, timeout=60)
+            latest = subprocess.run(["git", "show", "FETCH_HEAD:state.json"],
+                                    cwd=repo, check=True, capture_output=True,
+                                    text=True, timeout=60).stdout
+            latest_state = json.loads(latest)
+        except Exception as e:
+            # Better to skip this run (the next one is minutes away) than
+            # risk emailing agents duplicates from a stale checkout.
+            sys.exit(f"Could not read latest state.json from origin/main ({e}); "
+                     "skipping this run to avoid duplicate lead emails.")
+        for key in ("processed", "alerted"):
+            state[key] = sorted(set(state.get(key, [])) | set(latest_state.get(key, [])))
+    return state
 
 
 def save_state(state):
