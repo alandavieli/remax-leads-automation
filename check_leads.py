@@ -640,7 +640,18 @@ def main():
                     qa_pairs=qa_pairs,
                 )
                 real_recipient = route["recipient_email"]
-                to_email = TEST_RECIPIENT_EMAIL if TEST_MODE else real_recipient
+                # A routing row may name several recipients, separated by
+                # commas or semicolons in the Recipient Email cell. Each one
+                # gets its own copy; a single-recipient row behaves exactly
+                # as before.
+                real_recipients = [
+                    addr.strip()
+                    for addr in real_recipient.replace(";", ",").split(",")
+                    if addr.strip()
+                ] or [real_recipient]
+                to_emails = (
+                    [TEST_RECIPIENT_EMAIL] if TEST_MODE else real_recipients
+                )
                 subject = f"Nuevo Lead: {route['campaign_label']} - {name}".strip()
                 if TEST_MODE:
                     subject = f"[PRUEBA - iría a {real_recipient}] {subject}"
@@ -652,7 +663,8 @@ def main():
                 # be printed here.
                 recipient_label = route["recipient_name"] or route["campaign_label"]
                 try:
-                    smtp.send(to_email, subject, html, bcc_email=bcc_email)
+                    for to_email in to_emails:
+                        smtp.send(to_email, subject, html, bcc_email=bcc_email)
                     if TEST_MODE:
                         print(f"  -> [TEST MODE] Lead {lead_id} ({form_name}) would go to "
                               f"{recipient_label}; redirected to the test inbox instead")
